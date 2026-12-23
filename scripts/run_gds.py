@@ -31,14 +31,6 @@ def _is_tls_oauth_failure(exc: Exception) -> bool:
     return any(n in msg for n in needles)
 
 
-def _is_small_graph_lp_training_failure(exc: Exception) -> bool:
-    msg = str(exc).lower()
-    return (
-        "linkprediction.train" in msg
-        and "need at least one model candidate" in msg
-    )
-
-
 def _resolve_aura_project_id(client_id: str, client_secret: str, db_uri: str) -> str:
     instance_id = urlparse(db_uri).hostname.split(".")[0]
 
@@ -46,7 +38,7 @@ def _resolve_aura_project_id(client_id: str, client_secret: str, db_uri: str) ->
         "https://api.neo4j.io/oauth/token",
         data={"grant_type": "client_credentials"},
         auth=(client_id, client_secret),
-        verify=False,
+        verify=True,
         timeout=30,
     )
     token_resp.raise_for_status()
@@ -58,7 +50,7 @@ def _resolve_aura_project_id(client_id: str, client_secret: str, db_uri: str) ->
             "Authorization": f"Bearer {access_token}",
             "User-agent": "entity-resolution-research-integrity",
         },
-        verify=False,
+        verify=True,
         timeout=30,
     )
     instance_resp.raise_for_status()
@@ -66,12 +58,7 @@ def _resolve_aura_project_id(client_id: str, client_secret: str, db_uri: str) ->
 
 
 def connect_from_env(target: str) -> tuple[str, str, str, str]:
-    if target == "aurads":
-        uri = os.getenv("AURA_DS_URI")
-        user = os.getenv("AURA_DS_USERNAME") or os.getenv("AURA_DB_USERNAME") or os.getenv("NEO4J_USER") or os.getenv("NEO4J_USERNAME")
-        password = os.getenv("AURA_DS_PASSWORD")
-        database = os.getenv("AURA_DS_DATABASE") or "neo4j"
-    elif target == "auradb-ga":
+    if target == "auradb-ga":
         uri = os.getenv("AURA_DB_URI") or os.getenv("NEO4J_URI")
         user = os.getenv("AURA_DB_USERNAME") or os.getenv("NEO4J_USER") or os.getenv("NEO4J_USERNAME")
         password = os.getenv("AURA_DB_PASSWORD") or os.getenv("NEO4J_PASSWORD")
@@ -86,12 +73,12 @@ def connect_from_env(target: str) -> tuple[str, str, str, str]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run GDS workflows on AuraDS or AuraDB serverless graph analytics")
+    parser = argparse.ArgumentParser(description="Run public AuraDB Aura Graph Analytics workflows")
     parser.add_argument(
         "--target",
-        choices=["aurads", "auradb-ga"],
+        choices=["auradb-ga"],
         required=True,
-        help="aurads = AuraDS instance, auradb-ga = AuraDB with serverless graph analytics",
+        help="auradb-ga = AuraDB Professional with Aura Graph Analytics",
     )
     parser.add_argument(
         "--file",
@@ -113,7 +100,7 @@ def main() -> None:
     if args.target == "auradb-ga":
         try:
             sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-            import gds_ssl_fix  # noqa: F401
+            # TLS certificate verification remains enabled.
             from graphdatascience.session import (
                 AuraAPICredentials,
                 DbmsConnectionInfo,
@@ -124,16 +111,6 @@ def main() -> None:
             raise RuntimeError(
                 "graphdatascience is required for auradb-ga target. Install dependencies with pip install -r requirements.txt"
             ) from exc
-
-        # graphdatascience 1.20 exposes disable_server_verification under arrow_client,
-        # while earlier versions (for example 1.14) do not expose this helper.
-        try:
-            from graphdatascience.arrow_client.arrow_client_options_util import (
-                disable_server_verification,
-            )
-        except ImportError:
-            def disable_server_verification(_arrow_client_options: dict) -> None:
-                return
 
         client_id = os.getenv("AURA_CLIENT_ID")
         client_secret = os.getenv("AURA_CLIENT_SECRET")
@@ -158,7 +135,6 @@ def main() -> None:
         sessions = GdsSessions(api_credentials=api_credentials)
         db_conn = DbmsConnectionInfo(uri, user, password)
         arrow_client_options = {}
-        disable_server_verification(arrow_client_options)
 
         session_name = f"ri-er-gds-{int(time.time())}"
         get_or_create_sig = inspect.signature(sessions.get_or_create)
@@ -313,27 +289,6 @@ def main() -> None:
                 print(f"Deleted auradb-ga session: {session_name}")
             except Exception:
                 print(f"Session cleanup skipped for: {session_name}")
-
-    else:
-        with GraphDatabase.driver(uri, auth=(user, password)) as driver:
-            with driver.session(database=database) as session:
-                try:
-                    gds_ok = session.run("RETURN gds.version() AS version").single()
-                    print(f"Connected. GDS version: {gds_ok['version']}")
-                except Exception:
-                    print("Connected to aurads")
-
-                for idx, statement in enumerate(statements, 1):
-                    try:
-                        session.run(statement).consume()
-                        print(f"[{idx}/{len(statements)}] OK")
-                    except Exception as exc:
-                        if _is_small_graph_lp_training_failure(exc):
-                            print(
-                                f"[{idx}/{len(statements)}] SKIPPED (link prediction training requires a larger candidate set)"
-                            )
-                            continue
-                        raise
 
     print("GDS workflow completed.")
 

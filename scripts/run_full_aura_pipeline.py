@@ -24,28 +24,15 @@ def run_cmd(cmd: list[str], cwd: Path) -> None:
         )
 
 
-def is_tls_oauth_failure(err: Exception) -> bool:
-    msg = str(err).lower()
-    needles = [
-        "ssleoferror",
-        "unexpected_eof",
-        "oauth/token",
-        "api.neo4j.io",
-        "could not finish writing before closing",
-        "max retries exceeded",
-    ]
-    return any(n in msg for n in needles)
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Run full Aura pipeline: schema -> load -> ER/business queries -> GDS"
     )
     parser.add_argument(
         "--gds-target",
-        choices=["auradb-ga", "aurads"],
+        choices=["auradb-ga"],
         default="auradb-ga",
-        help="Where to run GDS workflows",
+        help="Run GDS workflows through AuraDB Graph Analytics",
     )
     parser.add_argument(
         "--data-dir",
@@ -86,6 +73,14 @@ def main() -> None:
             "--target",
             "auradb",
             "--file",
+            "cypher/00_backfill_canonical.cypher",
+        ],
+        [
+            python_exe,
+            "scripts/run_cypher_file.py",
+            "--target",
+            "auradb",
+            "--file",
             "cypher/03_entity_resolution_queries.cypher",
         ],
         [
@@ -98,63 +93,18 @@ def main() -> None:
         ],
         [
             python_exe,
-            "scripts/run_gds.py",
-            "--target",
-            args.gds_target,
-            "--file",
-            "cypher/04_gds_workflows.cypher",
+            "scripts/run_aga_demo.py",
         ],
     ]
 
-    if args.gds_target == "aurads":
-        steps.insert(
-            4,
-            [
-                python_exe,
-                "scripts/load_data_to_auradb.py",
-                "--target",
-                "aurads",
-                "--data-dir",
-                args.data_dir,
-            ] + (["--reset"] if args.reset else []),
-        )
-
     print("Running full Aura pipeline...")
-    print(f"GDS target: {args.gds_target}")
+    print("GDS target: public AuraDB Graph Analytics session")
 
     for i, cmd in enumerate(steps, 1):
         print(f"\n=== Step {i}/{len(steps)} ===")
         try:
             run_cmd(cmd, repo_root)
-        except RuntimeError as err:
-            is_gds_step = "scripts/run_gds.py" in " ".join(cmd)
-            if args.gds_target == "auradb-ga" and is_gds_step and is_tls_oauth_failure(err):
-                print("\nAura Graph Analytics TLS/OAuth failure detected. Falling back to AuraDS...")
-
-                fallback_steps = [
-                    [
-                        python_exe,
-                        "scripts/load_data_to_auradb.py",
-                        "--target",
-                        "aurads",
-                        "--data-dir",
-                        args.data_dir,
-                    ] + (["--reset"] if args.reset else []),
-                    [
-                        python_exe,
-                        "scripts/run_gds.py",
-                        "--target",
-                        "aurads",
-                        "--file",
-                        "cypher/04_gds_workflows.cypher",
-                    ],
-                ]
-
-                for f_idx, f_cmd in enumerate(fallback_steps, 1):
-                    print(f"\n--- Fallback Step {f_idx}/{len(fallback_steps)} ---")
-                    run_cmd(f_cmd, repo_root)
-                continue
-
+        except RuntimeError:
             raise
 
     print("\nPipeline completed successfully.")

@@ -72,54 +72,8 @@ CALL
 
 CALL gds.graph.drop('researcher-knn', false);
 
-// 5.3 Link Prediction for hidden researcher connections
-// Create coauthored relationships from shared paper authorship as LP training target.
-MATCH (a:Researcher)-[:AUTHORED]->(p:Paper)<-[:AUTHORED]-(b:Researcher)
-WHERE a <> b
-MERGE (a)-[:COAUTHORED]-(b);
-
-CALL gds.graph.drop('researcher-lp', false);
-CALL gds.pipeline.drop('researcher-lp-pipe', false);
-CALL gds.model.drop('researcher-lp-model', false);
-
-CALL
-  gds.graph.project(
-    'researcher-lp',
-    'Researcher',
-    {COAUTHORED: {orientation: 'UNDIRECTED'}}
-  );
-
-CALL gds.model.drop('researcher-lp-model', false) YIELD modelName;
-
-CALL gds.beta.pipeline.linkPrediction.create('researcher-lp-pipe');
-
-CALL
-  gds.beta.pipeline.linkPrediction.addNodeProperty(
-    'researcher-lp-pipe',
-    'fastRP',
-    {embeddingDimension: 128, mutateProperty: 'emb'}
-  );
-
-CALL
-  gds.beta.pipeline.linkPrediction.addFeature(
-    'researcher-lp-pipe',
-    'cosine',
-    {nodeProperties: ['emb']}
-  );
-
-CALL
-  gds.beta.pipeline.linkPrediction.train(
-    'researcher-lp',
-    {
-      pipeline: 'researcher-lp-pipe',
-      modelName: 'researcher-lp-model',
-      targetRelationshipType: 'COAUTHORED',
-      metrics: ['AUCPR']
-    }
-  )
-  YIELD modelInfo;
-
-CALL gds.graph.drop('researcher-lp', false);
+// 5.3 Link prediction is intentionally not part of the Springer demo scope.
+// Persistent trained models and model-catalog hosting are not used.
 
 // 5.4 Community detection (co-citation)
 MATCH

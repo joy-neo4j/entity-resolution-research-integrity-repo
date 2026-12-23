@@ -26,14 +26,14 @@ def run_batch(session, query: str, rows: list[dict], label: str) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Load local CSV data into AuraDB or AuraDS using neo4j driver")
+    parser = argparse.ArgumentParser(description="Load local CSV data into public AuraDB using neo4j driver")
     parser.add_argument("--data-dir", default="data", help="Folder containing sample CSV files")
     parser.add_argument("--reset", action="store_true", help="Delete all graph data before loading")
     parser.add_argument(
         "--target",
-        choices=["auradb", "aurads"],
+        choices=["auradb"],
         default="auradb",
-        help="Database target to load sample data into",
+        help="Public AuraDB target for POC data loading",
     )
     args = parser.parse_args()
 
@@ -45,11 +45,6 @@ def main() -> None:
         user = os.getenv("AURA_DB_USERNAME") or os.getenv("NEO4J_USER") or os.getenv("NEO4J_USERNAME")
         password = os.getenv("AURA_DB_PASSWORD") or os.getenv("NEO4J_PASSWORD")
         database = os.getenv("AURA_DB_DATABASE") or os.getenv("NEO4J_DATABASE") or "neo4j"
-    else:
-        uri = os.getenv("AURA_DS_URI")
-        user = os.getenv("AURA_DS_USERNAME") or os.getenv("AURA_DB_USERNAME") or os.getenv("NEO4J_USER") or os.getenv("NEO4J_USERNAME")
-        password = os.getenv("AURA_DS_PASSWORD")
-        database = os.getenv("AURA_DS_DATABASE") or "neo4j"
 
     if not all([uri, user, password]):
         raise RuntimeError(f"Missing connection vars for target={args.target}")

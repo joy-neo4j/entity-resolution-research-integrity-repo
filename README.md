@@ -1,535 +1,257 @@
-# Entity Resolution for Research Integrity
+cd 
 
-This repository implements entity resolution and research integrity workflows with two production paths:
+# Springer Nature Research Integrity POC
 
-1. AuraDB + Aura Graph Analytics Session (`auradb-ga` via `GdsSessions`)
-2. AuraDB + AuraDS (`aurads` direct GDS procedures)
+A local, manually controlled proof of concept for AuraDB Professional, BigQuery, the Neo4j BigQuery-to-Neo4j Dataflow Flex Template, and short-lived Aura Graph Analytics sessions. The supported run path is PowerShell plus repository scripts, `gcloud`, `bq`, and `neo4j-cli`. There is no GitHub Actions deployment or Cloud Composer requirement.
 
-## 1) Repository Layout
+## Recommended demo architecture
 
-- `cypher/00_backfill_canonical.cypher`: one-time backfill to stamp `emailNormalized` / `firstNameNormalized` / `lastNameNormalized` on existing nodes
-- `cypher/01_constraints_indexes.cypher`: constraints and indexes (including canonical-property uniqueness)
-- `cypher/02_sample_graph.cypher`: direct sample graph creation (no CSV)
-- `cypher/03_entity_resolution_queries.cypher`: ER candidate and scoring queries
-- `cypher/04_gds_workflows.cypher`: GDS workflow (WCC, FastRP+KNN, Link Prediction, Louvain, PageRank, Betweenness)
-- `cypher/05_integrity_competitive_queries.cypher`: integrity and competitive intelligence queries (includes 6.3 and 7.2)
-- `data/*.csv`: normalized sample dataset
-- `scripts/load_data_to_auradb.py`: loads local CSVs into AuraDB using Neo4j driver
-- `scripts/run_cypher_file.py`: runs any `.cypher` file on AuraDB or AuraDS
-- `scripts/run_gds.py`: runs GDS with:
-	- `auradb-ga`: Aura Graph Analytics Session via `graphdatascience.session.GdsSessions`
-	- `aurads`: direct execution on AuraDS endpoint
-- `scripts/run_full_aura_pipeline.py`: orchestrates full sequence
+```mermaid
+flowchart LR
+    DEV[Local workstation<br/>PowerShell, Python, gcloud, bq, neo4j-cli]
+    TF[Terraform<br/>GCP dataset, GCS, IAM, Secret Manager, AuraDB]
+    CSV[(Repository CSV files)]
+    BQ[(BigQuery<br/>springer_research_integrity)]
+    DF[Dataflow Flex Template<br/>public worker IPs, europe-west2]
+    SM[(Secret Manager<br/>Neo4j connection JSON)]
+    AURA[(AuraDB Professional<br/>4 GB, 1 vCPU, 8 GB storage)]
+    AGA[Aura Graph Analytics<br/>attached ephemeral session]
+    QA[Local QA<br/>Dataflow state, graph counts, GDS results]
 
-## 2) Prerequisites
+    DEV -->|.env + reviewed plan/apply| TF
+    TF --> BQ
+    TF --> SM
+    TF --> AURA
+    CSV -->|bq load| BQ
+    BQ -->|jobSpecUri| DF
+    SM -->|neo4jConnectionSecretId| DF
+    DF -->|public Bolt with TLS| AURA
+    DEV -->|Aura API credentials| AGA
+    AURA <-->|remote projection and write-back| AGA
+    DEV --> QA
+    BQ --> QA
+    DF --> QA
+    AURA --> QA
+    AGA --> QA
 
-1. Python 3.11+ installed.
-2. Install dependencies:
-
-```bash
-pip install -r requirements.txt
+    classDef local fill:#d7efff,stroke:#146b8c,color:#111827,stroke-width:2px;
+    classDef infra fill:#fff0c2,stroke:#a65b00,color:#111827,stroke-width:2px;
+    classDef data fill:#dcf5df,stroke:#24733a,color:#111827,stroke-width:2px;
+    classDef compute fill:#f5ddf4,stroke:#8a3880,color:#111827,stroke-width:2px;
+    classDef qa fill:#ffe0d6,stroke:#a84224,color:#111827,stroke-width:2px;
+    class DEV local;
+    class TF infra;
+    class CSV,BQ,SM,AURA data;
+    class DF,AGA compute;
+    class QA qa;
 ```
 
-Optional but recommended for reproducible testing:
+POC sizing: Google Cloud `europe-west2`; AuraDB Professional, 4 GB memory, 1 vCPU, 8 GB included storage. Analytics: WCC, FastRP/KNN, Louvain, PageRank and betweenness. Link prediction and persistent models are excluded. The [Neo4j BigQuery-to-Neo4j Dataflow Flex Template](https://neo4j.com/docs/dataflow-bigquery/current/) is batch/snapshot, not streaming; each run reads its BigQuery sources at a point in time.
 
-```bash
-py -3.12 -m venv .venv312
-./.venv312/Scripts/python.exe -m pip install -r requirements.txt
+### POC security boundaries
+
+- This POC intentionally uses public service endpoints and public Dataflow worker IPs. The observed `europe-west2` default subnet has `privateIpGoogleAccess=False`; the runner uses it without `--disable-public-ips`.
+- GCS public access prevention and uniform bucket-level access stay enabled. Job specs go to GCS; the Neo4j connection JSON, which contains the AuraDB password, goes only to Secret Manager.
+- `.env`, generated configs and Terraform state are Git-ignored. Terraform state includes sensitive create-time Aura output; keep the configured GCS state bucket restricted and never download/share the state file.
+- BigQuery loads use `--replace`. Use only the POC dataset.
+- Terraform apply, Dataflow, AGA and graph reset are distinct cost/data-changing steps. Review before running. Reset is destructive.
+- This is POC hardening, not a production network/security architecture. Rotate POC credentials afterward.
+
+## Repository map
+
+- `data/*.csv`: source data for all POC tables.
+- `terraform/`: GCP dataset, staging bucket, service accounts, scoped IAM, Secret Manager and AuraDB Professional.
+- `scripts/run_terraform.py`: loads Terraform variables from `.env` and uses the GCS state backend.
+- `scripts/load_env.ps1`: loads `.env` into the current PowerShell process without displaying values.
+- `scripts/sync_terraform_outputs.py`: syncs Terraform outputs to `.env`; stores the initial AuraDB password and Aura API secret in Secret Manager without printing them.
+- `scripts/load_csv_to_bigquery.py`: creates the dataset if missing and replaces tables from repository CSVs.
+- `scripts/generate_poc_config.py`: validates CSV headers, generates a full BigQuery-to-Neo4j job spec, uploads that spec to GCS, and stores the connection payload in Secret Manager.
+- `scripts/run_dataflow_job.py`: starts the public Flex Template with region, subnet and worker identity.
+- `scripts/run_aga_demo.py`: runs the attached AGA session, writes back results and cleans up.
+- `scripts/verify_poc.py`: checks BigQuery, AuraDB, template/job spec, Secret Manager, optional Dataflow completion and optional graph QA.
+- `scripts/run_cypher_file.py`: applies schema/backfill and ER/integrity Cypher to AuraDB.
+- `scripts/reset_demo.py`: destructive reset; requires `--confirm`.
+
+## 1. Install and authenticate
+
+Run in PowerShell from the repository root. Activate the existing environment and install dependencies:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 ```
 
-3. Create `.env` from `.env.example`.
+gcloud auth application-default login
+gcloud config set project fieldeng-csa-emea
+gcloud auth application-default set-quota-project fieldeng-csa-emea
+gcloud storage buckets describe gs://fieldeng-tf-state
+Required tools: Python 3.11+, Terraform 1.14.8+, Google Cloud CLI (`gcloud`, `bq`) and Neo4j CLI (`neo4j-cli`). Terraform uses the [Neo4j Aura Labs provider](https://registry.terraform.io/providers/neo4j-labs/neo4jaura/latest), an experimental community provider.
 
-## 3) Configure Environment Variables
+## 2. Fill the pre-Terraform `.env` values
 
-### 3.1 Required for AuraDB load/query
+Copy `.env.example` only when `.env` does not already exist. Before Terraform plan/apply, fill:
 
-- `AURA_DB_URI`
-- `AURA_DB_USERNAME`
-- `AURA_DB_PASSWORD`
-- `AURA_DB_DATABASE` (usually `neo4j`)
 
-### 3.2 Required for AuraDS execution (`--target aurads`)
+| Variable                                                                     | Purpose                             |
+| ------------------------------------------------------------------------------ | ------------------------------------- |
+| `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_STATE_BUCKET`                           | GCP provider and remote state       |
+| `AURA_CLIENT_ID`, `AURA_CLIENT_SECRET`                                       | Neo4j Aura Terraform provider       |
+| `AURA_PROJECT_ID`                                                            | Aura project that owns the instance |
+| `AURA_DB_MEMORY_GB=4`, `AURA_DB_STORAGE_GB=8`, `AURA_DB_REGION=europe-west2` | AuraDB Professional sizing          |
+| `BIGQUERY_DATASET=springer_research_integrity`                               | Dedicated POC dataset               |
 
-- `AURA_DS_URI`
-- `AURA_DS_USERNAME`
-- `AURA_DS_PASSWORD`
-- `AURA_DS_DATABASE`
+Terraform creates a new AuraDB named `springer-entity-resolution`. It does not adopt the existing URI in `.env`. If the goal is to manage an existing Aura instance, stop and import/adopt it into state before applying.
 
-### 3.3 Required for Aura Graph Analytics Session (`--target auradb-ga`)
+Load `.env` into this PowerShell process, then authenticate Google Cloud and confirm that the state bucket is accessible:
 
-- `AURA_CLIENT_ID`
-- `AURA_CLIENT_SECRET`
-- `AURA_PROJECT_ID` (optional; auto-resolved from `AURA_DB_URI` when omitted)
+```powershell
+. .\scripts\load_env.ps1
+gcloud auth login
+gcloud auth application-default login
+gcloud config set project $env:GCP_PROJECT_ID
+gcloud auth application-default set-quota-project $env:GCP_PROJECT_ID
+$env:CLOUDSDK_METRICS_ENVIRONMENT = "datacloud.vscode"
+gcloud storage buckets describe $env:GCP_STATE_BUCKET
+```
 
-## 4) Step-by-Step Execution (Low Level)
+## 3. Build infrastructure
 
-Run from repository root.
+The wrapper reads `.env` and maps its values to `TF_VAR_*`. Do not copy secrets into `terraform.tfvars` or command arguments.
 
-### Step 1: Apply schema to AuraDB
+```powershell
+python scripts/run_terraform.py init
+python scripts/run_terraform.py validate
+python scripts/run_terraform.py plan
+```
 
-```bash
+Inspect the plan for unexpected replacements or destroys. Then apply interactively and review Terraform's confirmation prompt:
+
+```powershell
+python scripts/run_terraform.py apply
+```
+
+Do not use `--auto-approve`. Aura has `prevent_destroy`. Terraform state is stored in the configured GCS backend and contains sensitive Aura creation output.
+
+Sync the Aura URI/username/password, worker identities, generated bucket paths, and Secret Manager versions back into local `.env`:
+
+```powershell
+python scripts/sync_terraform_outputs.py
+```
+
+This uses the create-time Terraform output once to add the AuraDB password to Secret Manager and writes the local `.env` with restrictive permissions where supported. It does not print the secret values.
+
+Reload the updated `.env` values into the active PowerShell process:
+
+```powershell
+. .\scripts\load_env.ps1
+```
+
+## 4. Verify AuraDB with Neo4j CLI
+
+Store a local CLI connection profile from `.env` without placing the password in shell history, then test Bolt and inspect the schema:
+
+```powershell
+neo4j-cli credential dbms add --name springer-poc --env .env --rw
+neo4j-cli query --credential springer-poc "RETURN 1 AS connected" --format table
+neo4j-cli query :schema --credential springer-poc --format toon
+```
+
+The CLI credential is stored in the local user profile, not the repo.
+
+## 5. Load repository data to BigQuery
+
+Terraform creates the dataset; the loader checks for it and creates it only if absent. It then replaces same-named tables from `data/*.csv`, so only use this command against the dedicated POC dataset:
+
+```powershell
+python scripts/load_csv_to_bigquery.py `
+  --project $env:GCP_PROJECT_ID `
+  --dataset $env:BIGQUERY_DATASET `
+  --location $env:GCP_REGION `
+  --data-dir data
+```
+
+Verify the tables exist:
+
+```powershell
+bq ls --project_id=fieldeng-csa-emea springer_research_integrity
+```
+
+## 6. Generate the Dataflow job spec and connection secret
+
+The generator builds BigQuery queries for all repository CSV tables, checks every referenced column against CSV headers, and creates idempotent `MERGE` node/relationship queries. It uploads only the non-secret job spec to the GCS config path. The Neo4j connection JSON is added as a Secret Manager version and removed from its temporary file.
+
+```powershell
+python scripts/generate_poc_config.py --env-file .env --output-dir config/generated --upload
+```
+
+Run preflight checks:
+
+```powershell
+python scripts/verify_poc.py
+```
+
+This verifies the BigQuery dataset, public AuraDB Bolt connection, template object, generated job spec and Secret Manager connection version. It does not launch Dataflow, reset AuraDB or create an AGA session.
+
+## 7. Apply schema and load BigQuery data through Dataflow
+
+Create constraints/indexes before importing nodes and relationships:
+
+```powershell
 python scripts/run_cypher_file.py --target auradb --file cypher/01_constraints_indexes.cypher
 ```
 
-Expected: 9 statements complete.
+The POC Dataflow launch uses the verified `europe-west2` default subnet and public worker IPs. It intentionally omits `--disable-public-ips` because this subnet has Private Google Access disabled. Launch the documented regional Flex Template:
 
-### Step 2: Load local CSV data to AuraDB
-
-```bash
-python scripts/load_data_to_auradb.py --data-dir data --reset
+```powershell
+python scripts/run_dataflow_job.py
 ```
 
-Expected: load counters for each node and relationship CSV.
+The template is batch/snapshot. Wait for the job to finish before downstream Cypher. List jobs and capture the matching ID:
 
-### Step 3: Run entity resolution queries on AuraDB
-
-```bash
-python scripts/run_cypher_file.py --target auradb --file cypher/03_entity_resolution_queries.cypher
+```powershell
+gcloud dataflow jobs list `
+  --project=fieldeng-csa-emea `
+  --region=europe-west2 `
+  --format="table(id,name,currentState)"
 ```
 
-### Step 4: Run integrity and competitive intelligence queries on AuraDB
+Set `DATAFLOW_JOB_ID` in `.env`, set `POC_VERIFY_DATAFLOW_JOB=true`, then run `python scripts/verify_poc.py`. Continue only when the state is `JOB_STATE_DONE`.
 
-```bash
-python scripts/run_cypher_file.py --target auradb --file cypher/05_integrity_competitive_queries.cypher
-```
+## 8. Run ER and Aura Graph Analytics
 
-### Step 5A: Run GDS via Aura Graph Analytics Session
+After Dataflow completes, backfill normalized fields, run ER and integrity queries, then create the attached AGA session:
 
-```bash
-python scripts/run_gds.py --target auradb-ga --file cypher/04_gds_workflows.cypher
-```
-
-Implementation detail: this path uses `GdsSessions` with Aura API credentials and creates a temporary analytics session.
-
-If your environment hits Aura Graph Analytics TLS/OAuth session issues, use the one-command pipeline in section 5 to auto-fallback to AuraDS.
-
-### Step 5B: Run GDS on AuraDS
-
-```bash
-python scripts/run_gds.py --target aurads --file cypher/04_gds_workflows.cypher
-```
-
-Implementation detail: this path runs Cypher directly on the AuraDS Bolt endpoint.
-
-## 5) One-Command Pipeline
-
-Use this after `.env` is configured.
-
-Aura Graph Analytics Session target:
-
-```bash
-python scripts/run_full_aura_pipeline.py --gds-target auradb-ga --data-dir data --reset
-```
-
-Behavior: if Aura Graph Analytics fails with TLS/OAuth or Arrow session auth errors, the pipeline automatically switches to AuraDS and continues.
-
-AuraDS target:
-
-```bash
-python scripts/run_full_aura_pipeline.py --gds-target aurads --data-dir data --reset
-```
-
-## 6) Local Docker Mode (Optional)
-
-For local-only experimentation:
-
-```bash
-docker compose up -d
-```
-
-Then use `scripts/load_all.cypher` only for local Docker import (`file:///`).
-
-## 7) Running Cypher from VS Code against a Remote Aura Instance
-
-### 7.1 Install the Neo4j VS Code Extension
-
-1. Open the **Extensions** panel (`Ctrl+Shift+X` / `Cmd+Shift+X`).
-2. Search for **"Neo4j for VS Code"** (publisher: Neo4j Inc.) and install it.
-
-### 7.2 Add a Connection
-
-1. Click the **Neo4j** icon in the Activity Bar.
-2. Click **+ Add Connection** and fill in:
-   - **Connect URL**: your Aura Bolt URL, e.g. `neo4j+s://xxxxxxxx.databases.neo4j.io`  
-     (copy from the Aura console or `AURA_DB_URI` in your `.env`)
-   - **Username**: `neo4j`
-   - **Password**: your instance password (`AURA_DB_PASSWORD`)
-3. Click **Connect** — the connection turns green when live.
-
-### 7.3 Run a Cypher File
-
-- Open any `.cypher` file in this repo.
-- Press `Ctrl+Enter` (Windows/Linux) or `Cmd+Enter` (macOS) to run the **whole file** against the active connection, or select a block of statements first to run only that block.
-- Results appear in the **Neo4j Query Results** panel.
-
-> **Tip:** each statement in a `.cypher` file is separated by a semicolon-less line break.  
-> The extension sends statements one at a time; multi-statement files work correctly.
-
-### 7.4 Run via the Python Helper (scripted / CI)
-
-For automation or running files that contain multiple statements you still prefer to use the CLI helper:
-
-```bash
-python scripts/run_cypher_file.py --target auradb --file cypher/01_constraints_indexes.cypher
-```
-
-This is equivalent to running the file through the extension but returns structured output and exit codes suitable for CI pipelines.
-
-### 7.5 Recommended VS Code Settings (already committed)
-
-`.vscode/settings.json` in this repo configures GitHub Copilot to use the Aura/GDS troubleshooting skill automatically — no extra setup needed.
-
-## 8) Troubleshooting
-
-1. `ProcedureNotFound` for GDS procedures:
-Use `--target auradb-ga` with valid Aura API credentials or switch to AuraDS.
-
-2. `Cannot resolve address ...databases.neo4j.io`:
-DNS/network issue to the configured Aura endpoint. Validate URI and network access.
-
-3. Aura Graph Analytics reports versionless behavior:
-Expected; `gds.version()` may not be available. Session-based execution still works.
-
-4. Warnings about `SAME_AS` or `communityId`:
-These can appear before corresponding write steps create relationships/properties.
-
-5. Link prediction training fails with `Need at least one model candidate for training`:
-On very small demo graphs this is expected. The runner treats this as a non-fatal skip and continues with later GDS steps.
-
-## 9) Compatibility Notes
-
-- `scripts/load_all.cypher` is not Aura-compatible (`file:///` usage).
-- `cypher/04_gds_workflows.cypher` uses native projection patterns to avoid `gds.graph.project.cypher` dependency.
-
-## 10) Linux Docker Workaround (Windows TLS/OAuth)
-
-If Windows runtime hits `SSLEOFError` / OAuth handshake issues for `api.neo4j.io`, run inside a Linux container.
-
-From repository root in Git Bash:
-
-```bash
-bash scripts/run_gds_linux_docker.sh
-```
-
-To run the full Aura pipeline in Linux Docker with one command:
-
-```bash
-bash scripts/run_full_pipeline_linux_docker.sh
-```
-
-Optional overrides:
-
-```bash
-GDS_VERSION=1.14 bash scripts/run_gds_linux_docker.sh --target auradb-ga --file cypher/04_gds_workflows.cypher
-```
-
-Legacy equivalent command:
-
-```bash
-tar --exclude=.git --exclude=.venv --exclude=.venv312 --exclude=__pycache__ -cf - . \
-| MSYS_NO_PATHCONV=1 docker run --rm -i python:3.12-slim bash -lc "
-	set -e
-	mkdir -p /work
-	tar -C /work -xf -
-	cd /work
-	python -m pip install --no-cache-dir -r requirements.txt
-	python scripts/run_gds.py --target auradb-ga --file cypher/04_gds_workflows.cypher
-"
-```
-
-Notes:
-
-1. This bypasses Windows TLS/OAuth handshake failures by using Linux networking/SSL stack.
-2. If Aura Graph Analytics still fails later due Arrow/projection client behavior, run full pipeline with auto-fallback:
-
-```bash
-./.venv312/Scripts/python.exe scripts/run_full_aura_pipeline.py --gds-target auradb-ga --data-dir data --reset
-```
-
-The pipeline will switch to AuraDS automatically when `auradb-ga` fails.
-
-## 11) Reload Data from the Remote Repo (No Local Clone)
-
-The CSV dataset lives in `data/` and is committed to the repository, so the
-full load pipeline can be re-run directly from the remote repo by any of the
-three methods below — no `git clone` required on your workstation.
-
-### 11.1 GitHub Actions — trigger from the GitHub UI or `gh` CLI
-
-Add the workflow definition below as `.github/workflows/reload-data.yml` in
-your fork, then follow the setup steps.
-
-<details>
-<summary>Workflow YAML (click to expand)</summary>
-
-```yaml
-name: Reload sample data into AuraDB
-
-on:
-  workflow_dispatch:
-    inputs:
-      gds_target:
-        description: "GDS execution target"
-        required: true
-        default: "auradb-ga"
-        type: choice
-        options:
-          - auradb-ga
-          - aurads
-      reset:
-        description: "Delete existing graph before loading"
-        required: false
-        default: true
-        type: boolean
-
-jobs:
-  reload:
-    runs-on: ubuntu-latest
-
-    env:
-      AURA_DB_URI: ${{ secrets.AURA_DB_URI }}
-      AURA_DB_USERNAME: ${{ secrets.AURA_DB_USERNAME }}
-      AURA_DB_PASSWORD: ${{ secrets.AURA_DB_PASSWORD }}
-      AURA_DB_DATABASE: ${{ secrets.AURA_DB_DATABASE || 'neo4j' }}
-      NEO4J_URI: ${{ secrets.AURA_DB_URI }}
-      NEO4J_USER: ${{ secrets.AURA_DB_USERNAME }}
-      NEO4J_USERNAME: ${{ secrets.AURA_DB_USERNAME }}
-      NEO4J_PASSWORD: ${{ secrets.AURA_DB_PASSWORD }}
-      NEO4J_DATABASE: ${{ secrets.AURA_DB_DATABASE || 'neo4j' }}
-      AURA_CLIENT_ID: ${{ secrets.AURA_CLIENT_ID }}
-      AURA_CLIENT_SECRET: ${{ secrets.AURA_CLIENT_SECRET }}
-      AURA_PROJECT_ID: ${{ secrets.AURA_PROJECT_ID }}
-      AURA_DS_URI: ${{ secrets.AURA_DS_URI }}
-      AURA_DS_USERNAME: ${{ secrets.AURA_DS_USERNAME }}
-      AURA_DS_PASSWORD: ${{ secrets.AURA_DS_PASSWORD }}
-      AURA_DS_DATABASE: ${{ secrets.AURA_DS_DATABASE || 'neo4j' }}
-
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-      - run: pip install --no-cache-dir -r requirements.txt
-      - run: python scripts/run_cypher_file.py --target auradb --file cypher/01_constraints_indexes.cypher
-      - run: |
-          python scripts/load_data_to_auradb.py --target auradb --data-dir data \
-            ${{ inputs.reset && '--reset' || '' }}
-      - run: python scripts/run_cypher_file.py --target auradb --file cypher/03_entity_resolution_queries.cypher
-      - run: python scripts/run_cypher_file.py --target auradb --file cypher/05_integrity_competitive_queries.cypher
-      - run: python scripts/run_gds.py --target ${{ inputs.gds_target }} --file cypher/04_gds_workflows.cypher
-```
-
-</details>
-
-#### One-time setup (repository Secrets)
-
-Go to **GitHub → Settings → Secrets and variables → Actions** and add the
-secrets matching your `.env` values:
-
-| Secret | Description |
-|---|---|
-| `AURA_DB_URI` | AuraDB Bolt URL |
-| `AURA_DB_USERNAME` | AuraDB username |
-| `AURA_DB_PASSWORD` | AuraDB password |
-| `AURA_DB_DATABASE` | Database name (defaults to `neo4j`) |
-| `AURA_CLIENT_ID` | Required for `auradb-ga` GDS target |
-| `AURA_CLIENT_SECRET` | Required for `auradb-ga` GDS target |
-| `AURA_DS_URI` | Required for `aurads` GDS target |
-| `AURA_DS_USERNAME` | Required for `aurads` GDS target |
-| `AURA_DS_PASSWORD` | Required for `aurads` GDS target |
-
-#### Trigger from the GitHub UI
-
-1. Open the repository on GitHub.
-2. Click **Actions → Reload sample data into AuraDB**.
-3. Click **Run workflow**, choose GDS target and whether to reset, then click
-   **Run workflow** again.
-
-#### Trigger from the `gh` CLI (no browser needed)
-
-```bash
-# Default: auradb-ga target, reset=true
-gh workflow run reload-data.yml \
-  --repo joy-neo4j/entity-resolution-research-integrity-repo
-
-# AuraDS target, no reset
-gh workflow run reload-data.yml \
-  --repo joy-neo4j/entity-resolution-research-integrity-repo \
-  --field gds_target=aurads \
-  --field reset=false
-```
-
-### 11.2 Docker one-liner from the GitHub tarball
-
-Downloads the repo as a compressed tarball directly from GitHub and pipes it
-into a throwaway Python container — no clone, no local repo needed.
-
-```bash
-curl -sL https://github.com/joy-neo4j/entity-resolution-research-integrity-repo/archive/refs/heads/main.tar.gz \
-| docker run --rm -i \
-  -e AURA_DB_URI="neo4j+s://YOUR_ID.databases.neo4j.io" \
-  -e AURA_DB_USERNAME="neo4j" \
-  -e AURA_DB_PASSWORD="YOUR_PASSWORD" \
-  -e AURA_DB_DATABASE="neo4j" \
-  -e AURA_CLIENT_ID="YOUR_CLIENT_ID" \
-  -e AURA_CLIENT_SECRET="YOUR_CLIENT_SECRET" \
-  python:3.12-slim bash -lc "
-    set -e
-    mkdir -p /work
-    tar -C /work -xzf - --strip-components=1
-    cd /work
-    pip install --no-cache-dir -r requirements.txt
-    python scripts/run_full_aura_pipeline.py --gds-target auradb-ga --data-dir data --reset
-  "
-```
-
-Alternatively pass credentials from a local `.env` file using `--env-file`:
-
-```bash
-curl -sL https://github.com/joy-neo4j/entity-resolution-research-integrity-repo/archive/refs/heads/main.tar.gz \
-| docker run --rm -i --env-file .env \
-  python:3.12-slim bash -lc "
-    set -e
-    mkdir -p /work
-    tar -C /work -xzf - --strip-components=1
-    cd /work
-    pip install --no-cache-dir -r requirements.txt
-    python scripts/run_full_aura_pipeline.py --gds-target auradb-ga --data-dir data --reset
-  "
-```
-
-To target a specific branch or tag, replace `main` in the URL:
-
-```
-https://github.com/joy-neo4j/entity-resolution-research-integrity-repo/archive/refs/heads/BRANCH.tar.gz
-https://github.com/joy-neo4j/entity-resolution-research-integrity-repo/archive/refs/tags/TAG.tar.gz
-```
-
-### 11.3 GitHub Codespaces
-
-Codespaces gives you a browser-based VS Code environment pre-cloned from the
-remote repo.
-
-1. Open the repository on GitHub.
-2. Click **Code → Codespaces → Create codespace on main**.
-3. Once the terminal opens inside Codespaces:
-
-```bash
-cp .env.example .env
-# Edit .env with your credentials (nano / vim / the file explorer)
-pip install -r requirements.txt
-python scripts/run_full_aura_pipeline.py --gds-target auradb-ga --data-dir data --reset
-```
-
-No local disk space or Docker installation required.
-
-## 12) Open in VS Code and Reload Locally
-
-This section covers two VS Code-based approaches: browsing the remote repo
-without a full clone (read/edit only) and the recommended path of cloning
-locally to run the full pipeline.
-
-### 12.1 Browse the Remote Repo Without Cloning (GitHub Repositories extension)
-
-The **GitHub Repositories** extension lets you open, browse, and edit files
-directly from GitHub inside VS Code — no disk clone needed.  
-⚠️ Python scripts **cannot be executed** in this mode (no local filesystem or
-terminal). Use this for reading and editing files only, then commit back via
-the extension's source control panel.
-
-1. Install the **GitHub Repositories** extension (publisher: GitHub) from the
-   Extensions panel (`Ctrl+Shift+X` / `Cmd+Shift+X`).
-2. Open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and run:
-   `Remote Repositories: Open Remote Repository…`
-3. Choose **Open Repository from GitHub** and search for
-   `joy-neo4j/entity-resolution-research-integrity-repo`.
-4. The repo opens in a virtual workspace. Browse `cypher/`, `data/`, and
-   `scripts/` without any download.
-5. To edit files, make changes and use the **Source Control** panel
-   (`Ctrl+Shift+G`) to commit and push back to GitHub.
-
-### 12.2 Clone via VS Code and Reload Locally (full pipeline)
-
-This is the recommended approach when you need to run or regenerate data.
-
-#### Step 1 — Clone the repository
-
-1. Open VS Code.
-2. Open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and run:
-   `Git: Clone`
-3. Enter the repository URL:
-   ```
-   https://github.com/joy-neo4j/entity-resolution-research-integrity-repo.git
-   ```
-4. Choose a local folder (e.g. `~/projects/`). VS Code will clone the repo
-   and offer to open it — click **Open**.
-
-Alternatively, clone from the terminal and then open the folder:
-
-```bash
-git clone https://github.com/joy-neo4j/entity-resolution-research-integrity-repo.git
-code entity-resolution-research-integrity-repo
-```
-
-#### Step 2 — Open an integrated terminal
-
-Press `` Ctrl+` `` (Windows/Linux) or `` Cmd+` `` (macOS), or go to
-**Terminal → New Terminal**.
-
-#### Step 3 — Configure environment variables
-
-```bash
-cp .env.example .env
-```
-
-Open `.env` in VS Code and fill in your Aura credentials (see Section 3).
-
-#### Step 4 — Create a virtual environment and install dependencies
-
-```bash
-python -m venv .venv
-# Windows
-.\.venv\Scripts\activate
-# macOS / Linux
-source .venv/bin/activate
-
-pip install -r requirements.txt
-```
-
-#### Step 5 — Apply schema
-
-```bash
-python scripts/run_cypher_file.py --target auradb --file cypher/01_constraints_indexes.cypher
-```
-
-#### Step 6 — Reload sample data (reset + load)
-
-```bash
-python scripts/load_data_to_auradb.py --target auradb --data-dir data --reset
-```
-
-#### Step 7 — Re-run entity resolution and integrity queries
-
-```bash
+```powershell
+python scripts/run_cypher_file.py --target auradb --file cypher/00_backfill_canonical.cypher
 python scripts/run_cypher_file.py --target auradb --file cypher/03_entity_resolution_queries.cypher
 python scripts/run_cypher_file.py --target auradb --file cypher/05_integrity_competitive_queries.cypher
+python scripts/run_aga_demo.py
 ```
 
-#### Step 8 — Re-run GDS workflows
+The AGA runner uses `AURA_CLIENT_ID`, `AURA_CLIENT_SECRET` and `AURA_PROJECT_ID`; it attaches to AuraDB, remotely projects researcher/citation subgraphs, executes WCC, FastRP/KNN, Louvain, PageRank and betweenness, writes results back, then drops projections and deletes the session. Sessions are billable; keep the configured TTL bounded.
 
-```bash
-# Aura Graph Analytics session
-python scripts/run_gds.py --target auradb-ga --file cypher/04_gds_workflows.cypher
+Enable graph QA after analytics and run the verifier plus output assertions:
 
-# Or AuraDS
-python scripts/run_gds.py --target aurads --file cypher/04_gds_workflows.cypher
+```powershell
+# Set POC_VERIFY_GRAPH=true in .env first
+python scripts/verify_poc.py
+python scripts/validate_demo.py --require-algorithms
+neo4j-cli query --credential springer-poc "MATCH (n:Researcher) RETURN count(n) AS researchers" --format table
+neo4j-cli query --credential springer-poc "MATCH (n:GoldenResearcher) RETURN count(n) AS goldenResearchers" --format table
 ```
 
-#### One-command alternative (steps 5 – 8 combined)
+Leave `POC_VERIFY_AGA=false` during post-run QA; setting it true creates another billable session. Leave `POC_RUN_RESET=false`. A deliberate graph reset is separate and destructive:
 
-```bash
-python scripts/run_full_aura_pipeline.py --gds-target auradb-ga --data-dir data --reset
+```powershell
+python scripts/reset_demo.py --confirm
 ```
 
-See Section 5 for full pipeline options and auto-fallback behaviour.
+## POC security checklist
+
+- Do not commit `.env`, Terraform state, `config/generated/`, or credential output.
+- Keep the state bucket restricted; it contains sensitive Terraform state.
+- Do not upload `neo4j-connection.json` to GCS or include it in logs.
+- Use the dedicated POC BigQuery dataset because loader tables are replaced.
+- Keep Terraform apply interactive, Dataflow launch deliberate and AGA TTL bounded.
+- After the POC, rotate AuraDB/Aura API credentials and remove temporary local CLI credentials.
+- No GitHub Actions workflow is required; all steps above run locally with PowerShell, Google Cloud CLI, Neo4j CLI and repo scripts.

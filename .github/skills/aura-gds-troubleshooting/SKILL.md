@@ -1,33 +1,32 @@
-# AuraDB, AuraDS, and GDS Troubleshooting Skill
+# Public AuraDB and Aura Graph Analytics POC Troubleshooting Skill
 
 ## Skill Name
 `aura-gds-troubleshooting`
 
 ## Purpose
 Use this skill when:
-- Running entity resolution or GDS workflows across AuraDB, Aura Graph Analytics sessions, and AuraDS
+- Running entity resolution or GDS workflows across public AuraDB and Aura Graph Analytics sessions
 - Debugging backend-specific failures (TLS/OAuth, Arrow Flight, projection errors)
-- Choosing between AuraDB serverless graph analytics vs AuraDS execution paths
+- Diagnosing public AuraDB Bolt and Aura Graph Analytics API connectivity
 - Configuring version-compatible GDS client code for mixed environments
 - Setting up Linux Docker workarounds for Windows TLS issues
 
 ## Key Learnings
 
-### 1) Backend behavior differences
-- **Aura Graph Analytics (auradb-ga)**: Session-based, can fail independently from AuraDS even when credentials/data are correct
-- **AuraDS**: Direct GDS procedure execution, more stable for deterministic CI runs
-- **AuraDB**: Transactional workloads, data ingestion, best before GDS moves to analytics instances
+### 1) POC backend behavior
+- **AuraDB**: Public Bolt endpoint for transactional loads and Cypher queries.
+- **Aura Graph Analytics (auradb-ga)**: Ephemeral attached session for graph algorithms and write-back.
 
 ### 2) Common failure signatures and their meaning
 
 | Error | Root Cause | Mitigation |
 |-------|-----------|-----------|
-| `SSLEOFError` / `oauth/token` / `api.neo4j.io` errors | Environment TLS handshake (often Windows/OpenSSL/network path specific) | Use Linux Docker container; apply TLS workaround from `gds_ssl_fix.py` |
+| `SSLEOFError` / `oauth/token` / `api.neo4j.io` errors | Environment TLS trust or network handshake issue | Verify CA bundle and network/DNS/egress; keep certificate verification enabled; do not use `gds_ssl_fix.py` |
 | `FlightInternalError: Could not finish writing before closing` | Arrow/Flight transport issue after session creation, typically at projection stage | Refactor to remote query projections; use string-based `gds.graph.project.remote(...)` |
 | `TypeError: unhashable type: 'dict'` during projection | Job progress tracking expects hashable types; dict job_id breaks GraphDataScience client | Apply progress-store monkey patch; use version-compatible client signatures |
 | `Type mismatch for parameter query expected String but was List<String>` | Remote projection mode requires query string (not native list/dict projections) | Switch to `gds.graph.project.remote("MATCH ... RETURN ...")` pattern |
 | `Could not find nodeLabels ... Available labels are __ALL__` | Remote-projected graphs expose `__ALL__` only; explicit filters fail | Remove `nodeLabels=['Researcher']` for remote projections; use `__ALL__` |
-| `Need at least one model candidate for training` | Link prediction training candidate set too small for demo data | Treat as non-fatal for sample runs; skip or reduce model training steps |
+| `Link prediction procedure referenced` | Not part of this Springer demo scope | Remove or leave link prediction disabled; use WCC, KNN, Louvain, PageRank and betweenness only |
 
 ### 3) Reliable execution strategy
 
@@ -36,14 +35,15 @@ Use this skill when:
 2. Or `bash scripts/run_full_pipeline_linux_docker.sh` for complete pipeline
 
 **For Aura Graph Analytics session workflows:**
-1. Create projections using query-string remote pattern: `gds.graph.project.remote("MATCH (r:Researcher) RETURN *")`
-2. Apply `gds_ssl_fix.py` SSL workaround before session creation
-3. Use version-compatible GDS client signatures (check `project_id` vs `tenant_id`, `arrow_client_options` presence)
+1. Use the graphdatascience 2.x attached-session API.
+2. Remote-project only the required subgraph and estimate session memory before creation.
+3. Set an explicit TTL and delete the session in a finally block.
+4. Keep TLS certificate verification enabled.
 
 **For production reliability:**
-1. Keep AuraDS fallback enabled in full pipeline (`scripts/run_full_aura_pipeline.py`)
-2. Auto-switch to AuraDS if auradb-ga fails on TLS/OAuth or Arrow stages
-3. Keep LP (link prediction) training step tolerant for tiny datasets
+1. Use AuraDB plus AGA as the only POC demo path.
+2. Keep the POC on public AuraDB plus Aura Graph Analytics only.
+3. Do not run link prediction or persistent model workflows.
 
 ### 4) Version compatibility guidance
 
@@ -72,12 +72,12 @@ except TypeError:
 
 | File | Purpose |
 |------|---------|
-| `scripts/run_gds.py` | Base GDS runner; supports `auradb-ga` and `aurads` targets; includes version-compatible session creation |
+| `scripts/run_gds.py` | POC GDS runner; supports the public `auradb-ga` target and version-compatible session creation |
 | `scripts/run_gds_linux_docker.sh` | One-command Linux Docker wrapper for GDS execution (bypasses Windows TLS) |
 | `scripts/run_full_pipeline_linux_docker.sh` | One-command Linux Docker for complete pipeline (schema → load → ER → GDS) |
-| `scripts/run_full_aura_pipeline.py` | Full pipeline orchestrator with auto-fallback from auradb-ga to aurads on TLS/OAuth/Arrow failures |
-| `gds_ssl_fix.py` | TLS/OAuth workaround module; disables cert verification + patches requests for api.neo4j.io |
-| `cypher/04_gds_workflows.cypher` | GDS workflow script; uses remote projections compatible with both auradb-ga and aurads |
+| `scripts/run_full_aura_pipeline.py` | POC pipeline orchestrator using AuraDB plus Aura Graph Analytics only |
+| `gds_ssl_fix.py` | Deprecated safe module that raises an error instead of disabling certificate verification |
+| `cypher/04_gds_workflows.cypher` | POC GDS workflow script using AuraDB attached-session projections |
 | `.github/skills/aura-gds-troubleshooting/SKILL.md` | This skill document |
 
 ## Operational Checklist
@@ -85,11 +85,11 @@ except TypeError:
 - [ ] **Pre-execution**: Validate required env vars (`AURA_DB_URI`, `AURA_DB_USERNAME`, `AURA_DB_PASSWORD`, `AURA_CLIENT_ID`, `AURA_CLIENT_SECRET` for auradb-ga)
 - [ ] **Backend selection**:
   - For GDS on Windows with TLS issues: Use `bash scripts/run_gds_linux_docker.sh --target auradb-ga`
-  - For stable GDS execution: Use `aurads` target
+  - Keep execution on the public `auradb-ga` target for this POC
   - For full pipeline: Use `bash scripts/run_full_pipeline_linux_docker.sh`
 - [ ] **Error recovery**:
-  - If auradb-ga fails on TLS/OAuth: Auto-fallback in `run_full_aura_pipeline.py` switches to aurads
-  - If auradb-ga fails on Arrow projection: Verify `gds_ssl_fix.py` is applied and retry in Linux container
+  - If auradb-ga fails on TLS/OAuth: stop and diagnose public DNS, CA trust and API credentials
+  - If auradb-ga fails on Arrow projection: verify network/DNS/TLS and projection syntax, then retry with a smaller estimated graph
 - [ ] **Verification**:
   - Check final graph outputs exist: `entityId`, `communityId`, citation metrics
   - Confirm GDS algorithm results match expected shapes regardless of backend
@@ -105,22 +105,10 @@ bash scripts/run_gds_linux_docker.sh --target auradb-ga --file cypher/04_gds_wor
 # Option 2: Direct Python (if TLS is resolved)
 python scripts/run_gds.py --target auradb-ga --file cypher/04_gds_workflows.cypher
 
-# Option 3: Full pipeline with auto-fallback (production)
+# Option 3: Full POC pipeline
 bash scripts/run_full_pipeline_linux_docker.sh --gds-target auradb-ga --data-dir data --reset
 ```
 
-## Example: Running GDS on AuraDS (stable alternative)
-
-```bash
-# Option 1: Linux Docker
-bash scripts/run_gds_linux_docker.sh --target aurads --file cypher/04_gds_workflows.cypher
-
-# Option 2: Direct Python
-python scripts/run_gds.py --target aurads --file cypher/04_gds_workflows.cypher
-
-# Option 3: Full pipeline
-bash scripts/run_full_pipeline_linux_docker.sh --gds-target aurads --data-dir data --reset
-```
 
 ## References
 - Neo4j Aura documentation: https://neo4j.com/cloud/platform/aura/

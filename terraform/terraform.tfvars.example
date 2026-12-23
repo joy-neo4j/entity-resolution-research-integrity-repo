@@ -1,0 +1,8 @@
+gcp_project_id             = "YOUR_GCP_PROJECT_ID"
+gcp_region                 = "europe-west2"
+environment                = "demo"
+neo4j_aura_project_id      = "YOUR_AURA_PROJECT_ID"
+auradb_name                = "springer-entity-resolution"
+auradb_memory              = "4GB"
+auradb_storage             = "8GB"
+bigquery_dataset           = "springer_research_integrity"

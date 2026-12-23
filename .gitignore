@@ -6,6 +6,10 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.terraform/
+*.tfstate
+*.tfstate.*
+config/generated/
 .venv312/
 .venv/
 .venv*/

@@ -46,11 +46,6 @@ def env_for_target(target: str) -> tuple[str, str, str, str]:
         user = os.getenv("AURA_DB_USERNAME") or os.getenv("NEO4J_USER") or os.getenv("NEO4J_USERNAME")
         password = os.getenv("AURA_DB_PASSWORD") or os.getenv("NEO4J_PASSWORD")
         database = os.getenv("AURA_DB_DATABASE") or os.getenv("NEO4J_DATABASE") or "neo4j"
-    elif target == "aurads":
-        uri = os.getenv("AURA_DS_URI")
-        user = os.getenv("AURA_DS_USERNAME") or os.getenv("AURA_DB_USERNAME") or os.getenv("NEO4J_USER") or os.getenv("NEO4J_USERNAME")
-        password = os.getenv("AURA_DS_PASSWORD")
-        database = os.getenv("AURA_DS_DATABASE") or "neo4j"
     else:
         raise ValueError(f"Unsupported target: {target}")
 
@@ -76,7 +71,6 @@ def run_file(cypher_file: Path, target: str) -> None:
             "Detected GDS procedure statements in file. AuraDB target does not expose GDS procedures directly. "
             "Use one of these instead:\n"
             "  - python scripts/run_gds.py --target auradb-ga --file cypher/04_gds_workflows.cypher\n"
-            "  - python scripts/run_gds.py --target aurads --file cypher/04_gds_workflows.cypher"
         )
 
     if not statements:
@@ -95,8 +89,8 @@ def run_file(cypher_file: Path, target: str) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run a .cypher file against AuraDB or AuraDS")
-    parser.add_argument("--target", choices=["auradb", "aurads"], required=True)
+    parser = argparse.ArgumentParser(description="Run a .cypher file against public AuraDB")
+    parser.add_argument("--target", choices=["auradb"], required=True)
     parser.add_argument("--file", required=True, help="Path to .cypher file")
     args = parser.parse_args()
 
