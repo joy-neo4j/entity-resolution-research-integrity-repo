@@ -77,6 +77,12 @@ resource "google_storage_bucket_iam_member" "dataflow_bucket" {
   member = "serviceAccount:${google_service_account.dataflow.email}"
 }
 
+resource "google_storage_bucket_iam_member" "dataflow_bucket_viewer" {
+  bucket = google_storage_bucket.dataflow.name
+  role   = "roles/storage.bucketViewer"
+  member = "serviceAccount:${google_service_account.dataflow.email}"
+}
+
 resource "google_secret_manager_secret" "aura_db_password" {
   secret_id = "springer-aura-db-password"
 

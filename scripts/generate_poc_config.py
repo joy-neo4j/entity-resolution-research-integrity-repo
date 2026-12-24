@@ -220,7 +220,7 @@ def main() -> None:
                     "gcloud", "secrets", "versions", "add", secret_name,
                     f"--project={secret_project}", f"--data-file={temp_path}",
                 ],
-                capture_output=True,
+                capture=True,
             )
             if secret_result.returncode:
                 raise RuntimeError("Could not store the Neo4j connection JSON in Secret Manager")

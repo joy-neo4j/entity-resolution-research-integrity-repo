@@ -23,6 +23,8 @@ def main() -> None:
         "DATAFLOW_NEO4J_CONNECTION_SECRET_ID",
         "DATAFLOW_SERVICE_ACCOUNT",
         "DATAFLOW_SUBNETWORK",
+        "GCS_DATAFLOW_STAGING_URI",
+        "GCS_DATAFLOW_TEMP_URI",
     ]
     missing = [name for name in required if not os.getenv(name) or "YOUR_" in os.getenv(name, "")]
     if missing:
@@ -38,6 +40,8 @@ def main() -> None:
         f"--project={os.environ['GCP_PROJECT_ID']}",
         f"--region={os.environ['DATAFLOW_REGION']}",
         f"--template-file-gcs-location={os.environ['DATAFLOW_TEMPLATE_PATH']}",
+        f"--staging-location={os.environ['GCS_DATAFLOW_STAGING_URI']}",
+        f"--temp-location={os.environ['GCS_DATAFLOW_TEMP_URI']}",
         f"--service-account-email={os.environ['DATAFLOW_SERVICE_ACCOUNT']}",
         f"--subnetwork={os.environ['DATAFLOW_SUBNETWORK']}",
         "--additional-experiments=block_project_ssh_keys",

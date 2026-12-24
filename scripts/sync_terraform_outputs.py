@@ -160,6 +160,8 @@ def main() -> None:
         "DATAFLOW_SERVICE_ACCOUNT": outputs["dataflow_service_account"],
         "DATAFLOW_SUBNETWORK": "regions/europe-west2/subnetworks/default",
         "DATAFLOW_JOB_ID": "",
+        "GCS_DATAFLOW_STAGING_URI": f"{bucket_uri}/staging",
+        "GCS_DATAFLOW_TEMP_URI": f"{bucket_uri}/temp",
         "GCS_DATAFLOW_TEMPLATE_CONFIG_URI": config_uri,
         "DATAFLOW_JOB_SPEC_URI": f"{config_uri}/job-spec.json",
         "DATAFLOW_NEO4J_CONNECTION_SECRET_ID": f"{secret_connection_id}/versions/latest",

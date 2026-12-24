@@ -1,5 +1,3 @@
-cd 
-
 # Springer Nature Research Integrity POC
 
 A local, manually controlled proof of concept for AuraDB Professional, BigQuery, the Neo4j BigQuery-to-Neo4j Dataflow Flex Template, and short-lived Aura Graph Analytics sessions. The supported run path is PowerShell plus repository scripts, `gcloud`, `bq`, and `neo4j-cli`. There is no GitHub Actions deployment or Cloud Composer requirement.
@@ -66,7 +64,7 @@ POC sizing: Google Cloud `europe-west2`; AuraDB Professional, 4 GB memory, 1 vCP
 - `scripts/sync_terraform_outputs.py`: syncs Terraform outputs to `.env`; stores the initial AuraDB password and Aura API secret in Secret Manager without printing them.
 - `scripts/load_csv_to_bigquery.py`: creates the dataset if missing and replaces tables from repository CSVs.
 - `scripts/generate_poc_config.py`: validates CSV headers, generates a full BigQuery-to-Neo4j job spec, uploads that spec to GCS, and stores the connection payload in Secret Manager.
-- `scripts/run_dataflow_job.py`: starts the public Flex Template with region, subnet and worker identity.
+- `scripts/run_dataflow_job.py`: starts the public Flex Template with explicit Terraform-managed staging/temp paths, region, subnet and worker identity.
 - `scripts/run_aga_demo.py`: runs the attached AGA session, writes back results and cleans up.
 - `scripts/verify_poc.py`: checks BigQuery, AuraDB, template/job spec, Secret Manager, optional Dataflow completion and optional graph QA.
 - `scripts/run_cypher_file.py`: applies schema/backfill and ER/integrity Cypher to AuraDB.
@@ -162,6 +160,8 @@ The CLI credential is stored in the local user profile, not the repo.
 
 Terraform creates the dataset; the loader checks for it and creates it only if absent. It then replaces same-named tables from `data/*.csv`, so only use this command against the dedicated POC dataset:
 
+The installed `bq` CLI does not support job labels on `bq load`. The loader labels the dataset when it creates it and applies the `datacloud:vscode` resource label to each loaded table instead.
+
 ```powershell
 python scripts/load_csv_to_bigquery.py `
   --project $env:GCP_PROJECT_ID `
@@ -200,7 +200,7 @@ Create constraints/indexes before importing nodes and relationships:
 python scripts/run_cypher_file.py --target auradb --file cypher/01_constraints_indexes.cypher
 ```
 
-The POC Dataflow launch uses the verified `europe-west2` default subnet and public worker IPs. It intentionally omits `--disable-public-ips` because this subnet has Private Google Access disabled. Launch the documented regional Flex Template:
+The POC Dataflow launch uses the Terraform-managed bucket for both `--staging-location` and `--temp-location`. Its worker identity needs both `roles/storage.objectAdmin` for object operations and bucket-scoped `roles/storage.bucketViewer` for the `storage.buckets.get` check performed by Beam. Terraform grants both roles on this bucket. It also uses the verified `europe-west2` default subnet and public worker IPs. It intentionally omits `--disable-public-ips` because this subnet has Private Google Access disabled. Launch the documented regional Flex Template:
 
 ```powershell
 python scripts/run_dataflow_job.py

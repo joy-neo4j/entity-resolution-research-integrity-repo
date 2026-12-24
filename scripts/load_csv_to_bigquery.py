@@ -56,8 +56,8 @@ def main() -> None:
     if not data_dir.is_absolute():
         data_dir = repo_root / data_dir
 
-    label = ["--label", "datacloud:vscode"]
-    ensure_dataset(args.project, args.dataset, args.location, label)
+    dataset_label = ["--label=datacloud:vscode"]
+    ensure_dataset(args.project, args.dataset, args.location, dataset_label)
 
     csv_files = sorted(data_dir.glob("*.csv"))
     if not csv_files:
@@ -70,7 +70,6 @@ def main() -> None:
             "--location", args.location,
             "load",
             "--replace",
-            *label,
             "--autodetect",
             "--source_format=CSV",
             "--skip_leading_rows=1",
@@ -78,6 +77,10 @@ def main() -> None:
             str(csv_file),
         ])
         print(f"Loaded {csv_file.name} -> {args.project}:{args.dataset}.{table}")
+        run([
+            "bq", "update", "--set_label", "datacloud:vscode",
+            f"{args.project}:{args.dataset}.{table}",
+        ])
 
 
 if __name__ == "__main__":

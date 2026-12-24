@@ -1,0 +1,145 @@
+[m[1mNAME[m
+    gcloud dataflow flex-template run - runs a job from the specified path
+
+[m[1mSYNOPSIS[m
+    [1mgcloud dataflow flex-template run[m [4mJOB_NAME[m
+        [1m--template-file-gcs-location[m=[4mTEMPLATE_FILE_GCS_LOCATION[m
+        [[1m--additional-experiments[m=[[4mADDITIONAL_EXPERIMENTS[m,...]]
+        [[1m--additional-pipeline-options[m=[[4mADDITIONAL_PIPELINE_OPTIONS[m,...]]
+        [[1m--additional-user-labels[m=[[4mADDITIONAL_USER_LABELS[m,...]]
+        [[1m--dataflow-kms-key[m=[4mDATAFLOW_KMS_KEY[m] [[1m--disable-public-ips[m]
+        [[1m--enable-streaming-engine[m] [[1m--flexrs-goal[m=[4mFLEXRS_GOAL[m]
+        [[1m--launcher-machine-type[m=[4mLAUNCHER_MACHINE_TYPE[m]
+        [[1m--launcher-vm-timeout-secs[m=[4mLAUNCHER_VM_TIMEOUT_SECS[m]
+        [[1m--max-workers[m=[4mMAX_WORKERS[m] [[1m--network[m=[4mNETWORK[m]
+        [[1m--num-workers[m=[4mNUM_WORKERS[m] [[1m--parameters[m=[[4mPARAMETERS[m,...]]
+        [[1m--region[m=[4mREGION_ID[m] [[1m--service-account-email[m=[4mSERVICE_ACCOUNT_EMAIL[m]
+        [[1m--staging-location[m=[4mSTAGING_LOCATION[m] [[1m--subnetwork[m=[4mSUBNETWORK[m]
+        [[1m--temp-location[m=[4mTEMP_LOCATION[m]
+        [[1m--worker-machine-type[m=[4mWORKER_MACHINE_TYPE[m]
+        [[[1m--[no-]update[m
+          : [1m--transform-name-mappings[m=[[4mTRANSFORM_NAME_MAPPINGS[m,...]]]
+        [[1m--worker-region[m=[4mWORKER_REGION[m | [1m--worker-zone[m=[4mWORKER_ZONE[m]
+        [[4mGCLOUD_WIDE_FLAG ...[m]
+
+[m[1mDESCRIPTION[m
+    Runs a job from the specified flex template gcs path.
+
+[m[1mEXAMPLES[m
+    To run a job from the flex template, run:
+
+        $ gcloud dataflow flex-template run my-job \
+            --template-file-gcs-location=gs://flex-template-path \
+            --region=europe-west1 \
+            --parameters=input="gs://input",output="gs://output-path" \
+            --max-workers=5
+
+[m[1mPOSITIONAL ARGUMENTS[m
+     [4mJOB_NAME[m
+        Unique name to assign to the job.
+
+[m[1mREQUIRED FLAGS[m
+     [1m--template-file-gcs-location[m=[4mTEMPLATE_FILE_GCS_LOCATION[m
+        Google Cloud Storage location of the flex template to run. (Must be a
+        URL beginning with 'gs://'.)
+
+[m[1mOPTIONAL FLAGS[m
+     [1m--additional-experiments[m=[[4mADDITIONAL_EXPERIMENTS[m,...]
+        Additional experiments to pass to the job. Example:
+        --additional-experiments=experiment1,experiment2=value2
+
+     [1m--additional-pipeline-options[m=[[4mADDITIONAL_PIPELINE_OPTIONS[m,...]
+        Additional pipeline options to pass to the job. Example:
+        --additional-pipeline-options=option1=value1,option2=value2
+
+     [1m--additional-user-labels[m=[[4mADDITIONAL_USER_LABELS[m,...]
+        Additional user labels to pass to the job. Example:
+        --additional-user-labels='key1=value1,key2=value2'
+
+     [1m--dataflow-kms-key[m=[4mDATAFLOW_KMS_KEY[m
+        Cloud KMS key to protect the job resources.
+
+     [1m--disable-public-ips[m
+        Cloud Dataflow workers must not use public IP addresses. Overrides the
+        default [1mdataflow/disable_public_ips[m property value for this command
+        invocation.
+
+     [1m--enable-streaming-engine[m
+        Enabling Streaming Engine for the streaming job. Overrides the default
+        [1mdataflow/enable_streaming_engine[m property value for this command
+        invocation.
+
+     [1m--flexrs-goal[m=[4mFLEXRS_GOAL[m
+        FlexRS goal for the flex template job. [4mFLEXRS_GOAL[m must be one of:
+        [1mCOST_OPTIMIZED[m, [1mSPEED_OPTIMIZED[m.
+
+     [1m--launcher-machine-type[m=[4mLAUNCHER_MACHINE_TYPE[m
+        The machine type to use for launching the job. If not set, Dataflow
+        will select a default machine type.
+
+     [1m--launcher-vm-timeout-secs[m=[4mLAUNCHER_VM_TIMEOUT_SECS[m
+        The timeout in seconds for the launcher VM. If not set, Dataflow uses a
+        default timeout.
+
+     [1m--max-workers[m=[4mMAX_WORKERS[m
+        Maximum number of workers to run.
+
+     [1m--network[m=[4mNETWORK[m
+        Compute Engine network for launching instances to run your pipeline.
+
+     [1m--num-workers[m=[4mNUM_WORKERS[m
+        Initial number of workers to use.
+
+     [1m--parameters[m=[[4mPARAMETERS[m,...]
+        Parameters to pass to the job.
+
+     [1m--region[m=[4mREGION_ID[m
+        Region ID of the job's regional endpoint. Defaults to 'us-central1'.
+
+     [1m--service-account-email[m=[4mSERVICE_ACCOUNT_EMAIL[m
+        Service account to run the workers as.
+
+     [1m--staging-location[m=[4mSTAGING_LOCATION[m
+        Default Google Cloud Storage location to stage local files.(Must be a
+        URL beginning with 'gs://'.)
+
+     [1m--subnetwork[m=[4mSUBNETWORK[m
+        Compute Engine subnetwork for launching instances to run your pipeline.
+
+     [1m--temp-location[m=[4mTEMP_LOCATION[m
+        Default Google Cloud Storage location to stage temporary files. If not
+        set, defaults to the value for --staging-location.(Must be a URL
+        beginning with 'gs://'.)
+
+     [1m--worker-machine-type[m=[4mWORKER_MACHINE_TYPE[m
+        Type of machine to use for workers. Defaults to server-specified.
+
+     [1m--[no-]update[m
+        Set this to true for streaming update jobs. Use [1m--update[m to enable and
+        [1m--no-update[m to disable.
+
+     [1m--transform-name-mappings[m=[[4mTRANSFORM_NAME_MAPPINGS[m,...]
+        Transform name mappings for the streaming update job.
+
+     At most one of these can be specified:
+
+       [1m--worker-region[m=[4mWORKER_REGION[m
+          Region to run the workers in.
+
+       [1m--worker-zone[m=[4mWORKER_ZONE[m
+          Zone to run the workers in.
+
+[m[1mGCLOUD WIDE FLAGS[m
+    These flags are available to all commands: --access-token-file, --account,
+    --billing-project, --configuration, --flags-file, --flatten, --format,
+    --help, --impersonate-service-account, --log-http, --project, --quiet,
+    --trace-token, --user-output-enabled, --verbosity.
+
+    Run [1m$ gcloud help[m for details.
+
+[m[1mNOTES[m
+    This variant is also available:
+
+        $ gcloud beta dataflow flex-template run
+
+[m
